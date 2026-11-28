@@ -483,6 +483,13 @@ export function FoodBatchCatalog({
                                 {offer.establishment.neighborhood}, {offer.establishment.city}/
                                 {offer.establishment.state}
                               </span>
+
+                              {offer.distanceKm !== undefined && (
+                                <span className="mt-1 block text-xs font-semibold text-emerald-700">
+                                  📍 A {offer.distanceKm} km de você
+                                </span>
+                              )}
+
                             </>
                           ) : (
                             <span className="font-normal text-slate-600">

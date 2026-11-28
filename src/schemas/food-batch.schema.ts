@@ -72,6 +72,8 @@ const CATALOG_QUERY_KEYS = [
   'validity',
   'availability',
   'minQuantity',
+  'lat',
+  'lng',
 ] as const;
 
 export const foodBatchCatalogQuerySchema = z
@@ -119,6 +121,15 @@ export const foodBatchCatalogQuerySchema = z
         .max(2147483647, 'Informe uma quantidade mínima válida (número inteiro positivo).')
         .optional()
     ),
+
+    lat: z.preprocess(
+          emptyToUndefined,
+          z.string().optional()
+        ),
+        lng: z.preprocess(
+          emptyToUndefined,
+          z.string().optional()
+        ),
   })
   .superRefine((query, ctx) => {
     if (

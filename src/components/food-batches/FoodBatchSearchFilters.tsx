@@ -1,7 +1,7 @@
 'use client';
 
 import type { FormEvent } from 'react';
-import { RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { RotateCcw, Search, SlidersHorizontal, X, MapPin } from 'lucide-react';
 
 export type CatalogAvailabilityOption = '' | 'PICKUP_NOW' | 'PICKUP_TODAY';
 
@@ -11,6 +11,8 @@ export interface FoodBatchCatalogFilterState {
   expiresUntil: string;
   availability: CatalogAvailabilityOption;
   minQuantity: string;
+  lat: string;
+  lng: string;
 }
 
 export const EMPTY_CATALOG_FILTERS: FoodBatchCatalogFilterState = {
@@ -19,6 +21,8 @@ export const EMPTY_CATALOG_FILTERS: FoodBatchCatalogFilterState = {
   expiresUntil: '',
   availability: '',
   minQuantity: '',
+  lat: '',
+  lng: '',
 };
 
 const AVAILABILITY_LABELS: Record<Exclude<CatalogAvailabilityOption, ''>, string> = {
@@ -32,7 +36,8 @@ export function hasActiveCatalogFilters(filters: FoodBatchCatalogFilterState): b
     filters.category.trim().length > 0 ||
     filters.expiresUntil.trim().length > 0 ||
     filters.availability.trim().length > 0 ||
-    filters.minQuantity.trim().length > 0
+    filters.minQuantity.trim().length > 0 ||
+    filters.lat.trim().length > 0
   );
 }
 
@@ -53,6 +58,8 @@ export function buildCatalogQueryString(filters: FoodBatchCatalogFilterState): s
   if (filters.expiresUntil.trim()) params.set('expiresUntil', filters.expiresUntil.trim());
   if (filters.availability.trim()) params.set('availability', filters.availability.trim());
   if (filters.minQuantity.trim()) params.set('minQuantity', filters.minQuantity.trim());
+  if (filters.lat.trim()) params.set('lat', filters.lat.trim());
+  if (filters.lng.trim()) params.set('lng', filters.lng.trim());
   return params.toString();
 }
 
@@ -144,6 +151,24 @@ export function FoodBatchSearchFilters({
     onApply(filters);
   }
 
+const handleGetLocation = () => {
+    if (!navigator.geolocation) {
+      alert('Geolocalização não é suportada pelo seu navegador.');
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        const next = { ...filters, lat: String(latitude), lng: String(longitude) };
+        onApply(next);
+      },
+      () => {
+        alert('Não foi possível obter sua localização. Verifique as permissões do navegador.');
+      }
+    );
+  };
+
   return (
     <form
       role="search"
@@ -195,6 +220,19 @@ export function FoodBatchSearchFilters({
             />
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={handleGetLocation}
+          className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
+            filters.lat
+              ? 'border-emerald-600 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+              : 'border-slate-300 bg-white text-slate-700 hover:border-emerald-600 hover:text-emerald-700'
+          }`}
+        >
+          <MapPin className="h-4 w-4" />
+          {filters.lat ? 'Localização Ativa' : 'Perto de mim'}
+        </button>
 
         <button
           type="submit"

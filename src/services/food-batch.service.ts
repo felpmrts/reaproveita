@@ -66,6 +66,8 @@ export interface FoodBatchCatalogEstablishment {
   neighborhood: string;
   city: string;
   state: string;
+  latitude: number | null;
+  longitude: number | null;
 }
 
 export interface FoodBatchCatalogItem {
@@ -84,6 +86,7 @@ export interface FoodBatchCatalogItem {
   establishment: FoodBatchCatalogEstablishment | null;
   urgency: FoodBatchUrgency;
   reservable: true;
+  distanceKm?: number;
 }
 
 export interface FoodBatchCatalogResult {
@@ -102,6 +105,20 @@ const saoPauloDateFormatter = new Intl.DateTimeFormat('en-CA', {
   month: '2-digit',
   day: '2-digit',
 });
+
+export function calculateHaversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371; // raio da Terra em km
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number((R * c).toFixed(1));
+}
 
 /**
  * Computes the urgency indicator for a food batch based on the earliest deadline
@@ -194,6 +211,8 @@ function toCatalogEstablishmentSummary(establishment: EstablishmentEntity): Food
     neighborhood: establishment.neighborhood,
     city: establishment.city,
     state: establishment.state,
+    latitude: establishment.latitude ?? null,
+    longitude: establishment.longitude ?? null,
   };
 }
 
@@ -340,6 +359,9 @@ export async function listActiveFoodBatchCatalog(
   const filters: FoodBatchCatalogFilters = filtersOrNow instanceof Date ? {} : filtersOrNow;
   const now: Date = filtersOrNow instanceof Date ? filtersOrNow : (nowArg ?? new Date());
 
+  const userLat = (filters as any).lat ? Number((filters as any).lat) : null;
+  const userLng = (filters as any).lng ? Number((filters as any).lng) : null;
+
   const bounds = buildCatalogQueryBounds(filters, now);
   const batches = await listAvailableFoodBatches(now, bounds);
   const establishmentIds = Array.from(new Set(batches.map((batch) => batch.establishmentId)));
@@ -356,6 +378,10 @@ export async function listActiveFoodBatchCatalog(
     })
     .map((batch) => {
       const establishment = establishmentsById.get(batch.establishmentId);
+      let distanceKm: number | undefined = undefined;
+      if (userLat && userLng && establishment?.latitude && establishment?.longitude) {
+      distanceKm = calculateHaversineDistance(userLat, userLng, establishment.latitude, establishment.longitude);
+      }
       return {
         id: batch.id,
         establishmentId: batch.establishmentId,
@@ -372,9 +398,16 @@ export async function listActiveFoodBatchCatalog(
         establishment: establishment ? toCatalogEstablishmentSummary(establishment) : null,
         urgency: calculateFoodBatchUrgency(batch, now),
         reservable: true as const,
+        distanceKm,
       };
     })
     .sort((a, b) => {
+
+      if (userLat && userLng) {
+        const distA = a.distanceKm ?? Infinity;
+        const distB = b.distanceKm ?? Infinity;
+        if (distA !== distB) return distA - distB;
+      }
       const deadlineDiff = getEffectiveDeadlineMs(a) - getEffectiveDeadlineMs(b);
       if (deadlineDiff !== 0) return deadlineDiff;
       return Date.parse(b.publishedAt) - Date.parse(a.publishedAt);
