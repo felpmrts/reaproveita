@@ -197,6 +197,8 @@ describe('listActiveFoodBatchCatalog', () => {
       neighborhood: 'Centro',
       city: 'Uberlândia',
       state: 'MG',
+      latitude: -18.91,
+      longitude: -48.27,
     });
   });
 

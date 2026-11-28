@@ -1,4 +1,4 @@
-# Reaproveita
+~~~~# Reaproveita
 
 Uma plataforma web responsiva (PWA) que conecta estabelecimentos comerciais (restaurantes, padarias, mercados e hortifrutis) com pessoas físicas ou instituições sociais para reaproveitar alimentos próximos do vencimento ou excedentes do expediente.
 
