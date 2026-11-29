@@ -7,7 +7,7 @@ import type { ReceiverReservationDetails } from '@/types/reservation';
 
 export function ReservationsTabs({ initialReservations }: { initialReservations: ReceiverReservationDetails[] }) {
   const [activeTab, setActiveTab] = useState<'active' | 'history'>('active');
-  const [activeData] = useState<ReceiverReservationDetails[]>(initialReservations);
+  const [activeData, setActiveData] = useState<ReceiverReservationDetails[]>(initialReservations);
   const [historyData, setHistoryData] = useState<ReceiverReservationDetails[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
 
