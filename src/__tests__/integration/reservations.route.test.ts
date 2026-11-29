@@ -102,7 +102,10 @@ it('lista apenas as reservas do receptor com estabelecimento, endereço e janela
   });
   store.foodBatches!.set(batch.id, { ...batch, establishmentId: establishment.id });
   await reserve(2);
-  const response = await GET();
+  const mockRequest = {
+    nextUrl: { searchParams: new URLSearchParams() }
+  } as any;
+  const response = await GET(mockRequest);
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toContain('no-store');
   const { data } = await response.json();
@@ -116,9 +119,9 @@ it('lista apenas as reservas do receptor com estabelecimento, endereço e janela
     name: 'Outra pessoa', email: 'outra@test.com', passwordHash: 'hash', role: 'RECEIVER',
   });
   authenticate(another);
-  expect((await (await GET()).json()).data).toEqual([]);
+  expect((await (await GET(mockRequest)).json()).data).toEqual([]);
   authenticate();
-  expect((await GET()).status).toBe(401);
+  expect((await GET(mockRequest)).status).toBe(401);
   authenticate(await getInMemoryUserRepository().create({
     name: 'Doador', email: 'outro-doador@test.com', passwordHash: 'hash', role: 'DONOR',
   }));

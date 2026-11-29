@@ -31,11 +31,22 @@ export async function POST(request: NextRequest) {
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: NextRequest) { //
   try {
     const receiver = await requireRole(['RECEIVER']);
     const reservations = await listReceiverReservations(receiver);
-    return NextResponse.json({ success: true, data: reservations }, {
+
+    const type = request.nextUrl.searchParams.get('type');
+
+    let data = reservations;
+
+    if (type === 'history') {
+      data = reservations.filter(res => res.status !== 'ACTIVE');
+    } else if (type === 'active') {
+      data = reservations.filter(res => res.status === 'ACTIVE');
+    }
+
+    return NextResponse.json({ success: true, data }, {
       headers: { 'Cache-Control': 'private, no-store' },
     });
   } catch (error) {
