@@ -2,8 +2,8 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { ShieldCheck, ArrowLeft } from 'lucide-react';
 import { ForbiddenError, UnauthorizedError, requireRole } from '@/lib/rbac';
-import { getRbacResourceRepository } from '@/repositories/rbac-resources.repository';
 import { getCompletedFoodRescuedMetrics } from '@/services/reservation.service';
+import { AdminConsole } from '@/components/admin/AdminConsole';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,15 +17,11 @@ export default async function PainelAdminPage() {
     redirect('/');
   }
 
-  const repo = getRbacResourceRepository();
-  const [establishments, rescuedMetrics] = await Promise.all([
-    repo.listAllEstablishments(),
-    getCompletedFoodRescuedMetrics(),
-  ]);
+  const rescuedMetrics = await getCompletedFoodRescuedMetrics();
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6">
-      <div className="mx-auto max-w-4xl">
+      <div className="mx-auto max-w-6xl">
         <Link
           href="/"
           className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800"
@@ -78,30 +74,7 @@ export default async function PainelAdminPage() {
             </div>
           </section>
 
-          <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
-            <h2 className="text-sm font-semibold text-slate-800">
-              Estabelecimentos sob Governança ({establishments.length})
-            </h2>
-            {establishments.length === 0 ? (
-              <p className="mt-1 text-xs text-slate-500">
-                Nenhum estabelecimento registrado no momento.
-              </p>
-            ) : (
-              <ul className="mt-2 space-y-2">
-                {establishments.map((est) => (
-                  <li
-                    key={est.id}
-                    className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-sm shadow-sm"
-                  >
-                    <span className="font-medium text-slate-900">{est.name}</span>
-                    <span className="text-xs font-semibold text-emerald-700">
-                      {est.isApproved ? 'Aprovado' : 'Pendente'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <AdminConsole />
         </div>
       </div>
     </main>

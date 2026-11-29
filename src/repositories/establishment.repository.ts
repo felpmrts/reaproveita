@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { CreateEstablishmentInput, UpdateEstablishmentInput } from '@/schemas/establishment.schema';
 import { createSupabaseAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { EstablishmentEntity, EstablishmentStatus } from '@/types/establishment';
+import type { AdminAuditEntry } from '@/types/admin';
 
 export class DuplicateCnpjError extends Error {
   public readonly code = 'CNPJ_ALREADY_EXISTS' as const;
@@ -25,6 +26,39 @@ export interface IEstablishmentRepository {
 export class InMemoryEstablishmentRepository implements IEstablishmentRepository {
   private establishments = new Map<string, EstablishmentEntity>();
   private establishmentIdByCnpj = new Map<string, string>();
+  private adminAudit: AdminAuditEntry[] = [];
+
+  listForAdmin(offset: number, limit: number) {
+    return Array.from(this.establishments.values())
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .slice(offset, offset + limit)
+      .map(({ id, name, cnpj, city, state, status }) => ({ id, name, cnpj, city, state, status }));
+  }
+
+  listAdminAudit(offset: number, limit: number) {
+    return this.adminAudit.slice(offset, offset + limit);
+  }
+
+  isSuspended(id: string): boolean {
+    return this.establishments.get(id)?.status === 'SUSPENDED';
+  }
+
+  moderate(input: Pick<AdminAuditEntry, 'actorId' | 'establishmentId' | 'action' | 'reason' | 'previousStatus'>) {
+    const current = this.establishments.get(input.establishmentId);
+    if (!current) return { outcome: 'NOT_FOUND' as const };
+    const newStatus = input.action === 'APPROVE_ESTABLISHMENT' ? 'APPROVED' : 'SUSPENDED';
+    if (current.status !== input.previousStatus || current.status === newStatus) {
+      return { outcome: 'CONFLICT' as const };
+    }
+
+    const entry = {
+      ...input, id: randomUUID(), establishmentName: current.name,
+      newStatus, createdAt: new Date().toISOString(),
+    } satisfies AdminAuditEntry;
+    this.establishments.set(current.id, { ...current, status: newStatus, updatedAt: entry.createdAt });
+    this.adminAudit.unshift(entry);
+    return { outcome: 'UPDATED' as const, entry };
+  }
 
   async create(ownerId: string, input: CreateEstablishmentInput): Promise<EstablishmentEntity> {
     if (this.establishmentIdByCnpj.has(input.cnpj)) throw new DuplicateCnpjError();
@@ -91,6 +125,7 @@ export class InMemoryEstablishmentRepository implements IEstablishmentRepository
   async clear(): Promise<void> {
     this.establishments.clear();
     this.establishmentIdByCnpj.clear();
+    this.adminAudit = [];
   }
 }
 

@@ -2,6 +2,7 @@ import { createSupabaseServerClient, isSupabaseConfigured } from '@/lib/supabase
 import { getUserRepository } from '@/repositories/user.repository';
 import { UserEntity } from '@/types/user';
 import { cookies } from 'next/headers';
+import { hasValidAdminSession } from '@/lib/admin-session';
 
 /**
  * Obtém o usuário autenticado de forma segura para as rotas da API.
@@ -31,12 +32,13 @@ export async function getAuthenticatedUser(): Promise<UserEntity | null> {
 
     if (sessionCookie?.value) {
       const userData = JSON.parse(sessionCookie.value);
-      if (userData?.email) {
-        return await repo.findByEmail(userData.email);
-      }
-      if (userData?.id) {
-        return await repo.findById(userData.id);
-      }
+      const user = typeof userData?.email === 'string'
+        ? await repo.findByEmail(userData.email)
+        : typeof userData?.id === 'string'
+          ? await repo.findById(userData.id)
+          : null;
+      if (user?.role === 'ADMIN' && !hasValidAdminSession(user.id, userData.adminProof)) return null;
+      return user;
     }
   } catch {
     return null;

@@ -4,6 +4,10 @@ Uma plataforma web responsiva (PWA) que conecta estabelecimentos comerciais (res
 
 ---
 
+O console de moderação fica em `/painel/admin`. No Supabase, aplique as migrations
+pendentes, incluindo `20261129000002_admin_establishment_moderation.sql`.
+Administradores com sessões anteriores à assinatura devem entrar novamente.
+
 ## Arquitetura & Stack Técnica
 
 Conforme documentado em [`agent/rules/contex.md`](./agent/rules/contex.md) e nos documentos em [`docs/`](./docs):

@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { serializeSession } from '@/lib/admin-session';
+import { randomUUID } from 'node:crypto';
+import { GET as getAdminRecords } from '@/app/api/admin/[resource]/route';
+import { getInMemoryEstablishmentRepository } from '@/repositories/establishment.repository';
+import { clearFoodBatchesStore, createFoodBatchReservation, saveFoodBatch } from '@/repositories/food-batch.repository';
 import { getInMemoryUserRepository } from '@/repositories/user.repository';
 import {
   EstablishmentResource,
@@ -28,6 +33,7 @@ vi.mock('next/headers', () => ({
 describe('História 3 - Controle de Acesso Baseado em Papéis (RBAC - RN03 & RN14)', () => {
   const userRepo = getInMemoryUserRepository();
   const resourceRepo = getRbacResourceRepository();
+  const establishmentRepo = getInMemoryEstablishmentRepository();
 
   let donorLinked: UserEntity;
   let donorUnlinked: UserEntity;
@@ -41,6 +47,8 @@ describe('História 3 - Controle de Acesso Baseado em Papéis (RBAC - RN03 & RN1
   beforeEach(async () => {
     await userRepo.clear();
     await resourceRepo.clear();
+    await establishmentRepo.clear();
+    clearFoodBatchesStore();
 
     donorLinked = await userRepo.create({
       name: 'Padaria Pão Quente (Doador 1)',
@@ -109,7 +117,7 @@ describe('História 3 - Controle de Acesso Baseado em Papéis (RBAC - RN03 & RN1
 
     (cookies as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
       get: vi.fn().mockReturnValue({
-        value: JSON.stringify({
+        value: serializeSession({
           id: user.id,
           email: user.email,
           role: user.role,
@@ -296,27 +304,86 @@ describe('História 3 - Controle de Acesso Baseado em Papéis (RBAC - RN03 & RN1
   });
 
   describe('Critério 3: Administrador pode acessar as operações administrativas autorizadas', () => {
-    it('deve permitir (200 OK) que Administrador consulte e execute operações administrativas', async () => {
+    const records = (resource: string, query = '') => getAdminRecords(
+      new NextRequest(`http://localhost/api/admin/${resource}${query}`), { params: { resource } },
+    );
+
+    it('consulta cadastros reais, aprova, suspende e registra as duas intervenções', async () => {
       mockSessionAs(adminUser);
-
-      const listRes = await getAdminOperations();
-      expect(listRes.status).toBe(200);
-
-      const postReq = new NextRequest('http://localhost:3000/api/admin/operations', {
+      const establishment = await establishmentRepo.create(donorLinked.id, {
+        name: 'Padaria Central', cnpj: '11222333000181', email: 'padaria@example.test',
+        phone: '3433332222', zipCode: '38400000', street: 'Rua Central', number: '12',
+        neighborhood: 'Centro', city: 'Uberlândia', state: 'MG', latitude: -18, longitude: -48,
+      });
+      const operate = (action: string, previousStatus: string, reason: string) => postAdminOperations(
+        new NextRequest('http://localhost/api/admin/operations', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action: 'APPROVE_ESTABLISHMENT',
-          establishmentId: establishmentDonorLinked.id,
-        }),
+        body: JSON.stringify({ action, previousStatus, reason, establishmentId: establishment.id }),
+      }));
+      const users = await (await records('users')).json();
+      expect(users.data.items).toContainEqual({
+        id: adminUser.id, name: adminUser.name, email: adminUser.email, role: 'ADMIN', isActive: true,
       });
+      expect(await (await records('establishments')).json()).toMatchObject({
+        data: { items: [{ id: establishment.id, status: 'PENDING' }] },
+      });
+      expect((await getAdminOperations()).status).toBe(200);
+      expect((await operate('APPROVE_ESTABLISHMENT', 'PENDING', ' ')).status).toBe(400);
+      expect((await operate('APPROVE_ESTABLISHMENT', 'PENDING', 'Cadastro conferido')).status).toBe(200);
+      expect((await operate('APPROVE_ESTABLISHMENT', 'PENDING', 'Reenvio')).status).toBe(409);
+      expect((await establishmentRepo.findById(establishment.id))?.status).toBe('APPROVED');
+      const date = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+      const offer = {
+        establishmentId: establishment.id, name: 'Pães', category: 'Padaria', description: 'Pães do dia',
+        availableQuantity: 10, expiresAt: date(5), pickupStartsAt: date(-1), pickupEndsAt: date(3),
+        storageConditions: 'Local seco', fitForConsumption: true as const,
+      };
+      const batch = await saveFoodBatch(donorLinked.id, offer);
+      expect((await operate('SUSPEND_ESTABLISHMENT', 'APPROVED', 'Irregularidade cadastrada')).status).toBe(200);
+      expect((await establishmentRepo.findById(establishment.id))?.status).toBe('SUSPENDED');
+      await expect(saveFoodBatch(donorLinked.id, offer)).rejects.toThrow();
+      await expect(createFoodBatchReservation(receiverOne.id, {
+        batchId: batch.id, quantity: 1, requestId: randomUUID(),
+      })).rejects.toMatchObject({ reason: 'INACTIVE' });
+      expect(await (await records('offers')).json()).toMatchObject({
+        data: { items: [{ id: batch.id, establishmentName: establishment.name }] },
+      });
+      const audit = await (await records('audit')).json();
+      expect(audit.data.items).toHaveLength(2);
+      expect(audit.data.items).toMatchObject([
+        { actorId: adminUser.id, establishmentId: establishment.id, previousStatus: 'APPROVED',
+          newStatus: 'SUSPENDED', reason: 'Irregularidade cadastrada', createdAt: expect.any(String) },
+        { actorId: adminUser.id, previousStatus: 'PENDING', newStatus: 'APPROVED', reason: 'Cadastro conferido' },
+      ]);
+    });
 
-      const postRes = await postAdminOperations(postReq);
-      const postBody = await postRes.json();
+    it('protege as quatro consultas e rejeita sessões administrativas sem assinatura', async () => {
+      for (const [user, expected] of [[null, 401], [receiverOne, 403], [donorLinked, 403]] as const) {
+        mockSessionAs(user);
+        for (const resource of ['users', 'establishments', 'offers', 'audit']) {
+          expect((await records(resource)).status).toBe(expected);
+        }
+      }
+      vi.mocked(cookies).mockReturnValue({
+        get: () => ({ value: JSON.stringify({ email: adminUser.email, role: 'ADMIN' }) }),
+      } as ReturnType<typeof cookies>);
+      expect((await records('audit')).status).toBe(401);
+    });
 
-      expect(postRes.status).toBe(200);
-      expect(postBody.success).toBe(true);
-      expect(postBody.data.establishment.isApproved).toBe(true);
+    it('pagina usuários com ordem estável e valida o número da página', async () => {
+      mockSessionAs(adminUser);
+      for (let index = 0; index < 21; index++) {
+        await userRepo.create({ name: 'Receptor', email: `test${index}@example.test`, passwordHash: 'hash', role: 'RECEIVER' });
+      }
+      const first = (await (await records('users')).json()).data;
+      const last = (await (await records('users', '?page=2')).json()).data;
+      expect(first.items).toHaveLength(25);
+      expect(first.hasNext).toBe(true);
+      expect(last.items).toHaveLength(1);
+      expect(last.hasNext).toBe(false);
+      expect(first.items).not.toContainEqual(last.items[0]);
+      expect((await records('users', '?page=0')).status).toBe(400);
     });
 
     it('deve bloquear com HTTP 403 Forbidden quando Doador tenta executar operações administrativas', async () => {

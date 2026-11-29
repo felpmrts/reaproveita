@@ -125,5 +125,5 @@ it('lista apenas as reservas do receptor com estabelecimento, endereço e janela
   authenticate(await getInMemoryUserRepository().create({
     name: 'Doador', email: 'outro-doador@test.com', passwordHash: 'hash', role: 'DONOR',
   }));
-  expect((await GET()).status).toBe(403);
+  expect((await GET(mockRequest)).status).toBe(403);
 });

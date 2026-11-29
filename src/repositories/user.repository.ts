@@ -29,6 +29,13 @@ export class InMemoryUserRepository implements IUserRepository {
   private usersById = new Map<string, UserEntity>();
   private userIdByEmail = new Map<string, string>();
 
+  listForAdmin(offset: number, limit: number) {
+    return Array.from(this.usersById.values())
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .slice(offset, offset + limit)
+      .map(({ id, name, email, role, isActive }) => ({ id, name, email, role, isActive }));
+  }
+
   async findByEmail(email: string): Promise<UserEntity | null> {
     const normalizedEmail = email.trim().toLowerCase();
     const userId = this.userIdByEmail.get(normalizedEmail);
