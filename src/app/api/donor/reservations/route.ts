@@ -8,26 +8,14 @@ import {
 
 function errorResponse(status: number, code: string, message: string) {
   return NextResponse.json(
-    {
-      success: false,
-      error: {
-        code,
-        message,
-      },
-    },
+    { success: false, error: { code, message } },
     { status }
   );
 }
 
-/**
- * GET /api/donor/reservations
- * ST18 (SCRUM-94): Lista as reservas associadas aos lotes dos estabelecimentos vinculados ao Doador.
- * Suporta filtros opcionais: establishmentId, status e search.
- */
 export async function GET(request: NextRequest) {
   try {
     const donor = await requireRole(['DONOR']);
-
     const { searchParams } = request.nextUrl;
     const rawQuery: Record<string, string | undefined> = {};
 
@@ -40,19 +28,30 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get('search')?.trim();
     if (search) rawQuery.search = search;
 
+    const type = searchParams.get('type')?.trim();
+
     const parsed = donorReservationsQuerySchema.safeParse(rawQuery);
     if (!parsed.success) {
-      const issueMessage =
-        parsed.error.issues[0]?.message ?? 'Parâmetros de consulta inválidos.';
+      const issueMessage = parsed.error.issues[0]?.message ?? 'Parâmetros de consulta inválidos.';
       return errorResponse(400, 'VALIDATION_ERROR', issueMessage);
     }
 
     const result = await listDonorReceivedReservations(donor, parsed.data);
 
+    let filteredItems = result.items;
+    if (type === 'history') {
+      filteredItems = result.items.filter((res) => res.status !== 'ACTIVE');
+    } else if (type === 'active') {
+      filteredItems = result.items.filter((res) => res.status === 'ACTIVE');
+    }
+
     return NextResponse.json(
       {
         success: true,
-        data: result,
+        data: {
+          ...result,
+          items: filteredItems,
+        },
       },
       { status: 200 }
     );
