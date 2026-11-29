@@ -4,6 +4,10 @@ Uma plataforma web responsiva (PWA) que conecta estabelecimentos comerciais (res
 
 ---
 
+Para usar os indicadores globais do painel administrativo com Supabase, aplique as migrations
+pendentes, incluindo `20261129000001_create_admin_dashboard_metrics.sql`. Administradores
+com sessão anterior a essa atualização precisam entrar novamente.
+
 ## Arquitetura & Stack Técnica
 
 Conforme documentado em [`agent/rules/contex.md`](./agent/rules/contex.md) e nos documentos em [`docs/`](./docs):

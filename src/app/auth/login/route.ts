@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { serializeSession, SESSION_MAX_AGE } from '@/lib/admin-session';
 import { loginUser, ValidationError, InvalidCredentialsError } from '@/services/auth.service';
 import { RegisterApiResponse } from '@/types/user';
 
@@ -40,12 +41,12 @@ export async function POST(request: NextRequest): Promise<NextResponse<RegisterA
     );
 
     // Define o cookie HttpOnly de sessão diretamente na resposta
-    response.cookies.set('reaproveita_session', JSON.stringify(user), {
+    response.cookies.set('reaproveita_session', serializeSession(user), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 7, // 7 dias
+      maxAge: SESSION_MAX_AGE,
     });
 
     return response;

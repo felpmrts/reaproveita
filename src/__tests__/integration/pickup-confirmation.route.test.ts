@@ -2,6 +2,9 @@ import { randomUUID } from 'crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { serializeSession } from '@/lib/admin-session';
+import PainelAdminPage from '@/app/painel/admin/page';
+import { render, screen } from '@testing-library/react';
 import { POST as postConfirmPickup } from '@/app/api/donor/reservations/[id]/confirm-pickup/route';
 import { GET as getDonorReservations } from '@/app/api/donor/reservations/route';
 import { POST as postReceiverReservation } from '@/app/api/receiver/reservations/route';
@@ -9,6 +12,8 @@ import { PATCH as patchReceiverReservation } from '@/app/api/receiver/reservatio
 import { getInMemoryEstablishmentRepository } from '@/repositories/establishment.repository';
 import {
   clearFoodBatchesStore,
+  createFoodBatchReservation,
+  getAdminDashboardMetrics,
   findFoodBatchReservationById,
   getCompletedFoodRescuedMetrics,
   listFoodBatchReservationHistory,
@@ -36,7 +41,7 @@ function authenticate(user?: UserEntity) {
   vi.mocked(cookies).mockReturnValue({
     get: () =>
       user
-        ? { value: JSON.stringify({ id: user.id, email: user.email, role: user.role }) }
+        ? { value: serializeSession(user) }
         : undefined,
   } as ReturnType<typeof cookies>);
 }
@@ -150,6 +155,25 @@ describe('ST19 (SCRUM-96) — Confirmação de retirada presencial idempotente (
     globalStore.foodBatches.set(batch.id, batch);
   });
 
+  it('restringe os indicadores ao administrador autenticado e mostra os quatro cards', async () => {
+    authenticate();
+    await expect(PainelAdminPage()).rejects.toMatchObject({ digest: expect.stringContaining('/login') });
+    for (const user of [donorOne, receiverOne]) {
+      authenticate(user);
+      await expect(PainelAdminPage()).rejects.toMatchObject({ digest: expect.stringContaining('/acesso-negado') });
+    }
+    vi.mocked(cookies).mockReturnValue({
+      get: () => ({ value: JSON.stringify({ email: adminUser.email, role: adminUser.role }) }),
+    } as ReturnType<typeof cookies>);
+    await expect(PainelAdminPage()).rejects.toMatchObject({ digest: expect.stringContaining('/login') });
+
+    authenticate(adminUser);
+    render(await PainelAdminPage());
+    for (const label of ['Ofertas publicadas', 'Reservas registradas', 'Retiradas concluídas', 'Alimentos efetivamente resgatados']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+  });
+
   it('confirma retirada de reserva ativa e válida por código, registra data/horário/responsável, grava histórico e atualiza indicadores (RN11, RN15, RN16)', async () => {
     const activeRes = await createActiveReservation(4);
     const otherActiveRes = await createActiveReservation(3);
@@ -201,6 +225,26 @@ describe('ST19 (SCRUM-96) — Confirmação de retirada presencial idempotente (
       },
     });
     expect(body.data.completedAt).toEqual(expect.any(String));
+    const otherBatchId = randomUUID();
+    const otherBatch: FoodBatch = {
+      ...batch,
+      id: otherBatchId,
+      establishmentId: randomUUID(),
+      publishedBy: donorTwo.id,
+    };
+    globalStore.foodBatches!.set(otherBatchId, otherBatch);
+    await createFoodBatchReservation(receiverOne.id, {
+      batchId: otherBatchId,
+      quantity: 2,
+      requestId: randomUUID(),
+    });
+    globalStore.foodBatches!.set(otherBatchId, { ...otherBatch, status: 'CLOSED' });
+    expect(await getAdminDashboardMetrics()).toEqual({
+      publishedOffersCount: 2,
+      reservationsCount: 4,
+      completedReservationsCount: 1,
+      rescuedUnits: 4,
+    });
 
     // Garante que a reserva concluída ficou imutável (RN10) — receptor não consegue mais cancelar
     authenticate(receiverOne);

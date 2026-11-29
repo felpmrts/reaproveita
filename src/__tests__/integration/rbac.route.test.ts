@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { serializeSession } from '@/lib/admin-session';
 import { getInMemoryUserRepository } from '@/repositories/user.repository';
 import {
   EstablishmentResource,
@@ -109,7 +110,7 @@ describe('História 3 - Controle de Acesso Baseado em Papéis (RBAC - RN03 & RN1
 
     (cookies as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
       get: vi.fn().mockReturnValue({
-        value: JSON.stringify({
+        value: serializeSession({
           id: user.id,
           email: user.email,
           role: user.role,

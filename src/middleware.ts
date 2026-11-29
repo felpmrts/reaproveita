@@ -41,7 +41,8 @@ export function middleware(request: NextRequest) {
   }
 
   // 2. Se autenticado e tenta acessar /login ou /register, redireciona para a Home
-  if (isAuthenticated && (isLoginPage || isRegisterPage)) {
+  // Administradores podem renovar uma sessão expirada ou emitida antes da assinatura.
+  if (isAuthenticated && (isRegisterPage || (isLoginPage && userRole !== 'ADMIN'))) {
     return NextResponse.redirect(new URL('/', request.url));
   }
 
