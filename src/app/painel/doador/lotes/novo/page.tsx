@@ -18,7 +18,10 @@ export default async function NewFoodBatchPage() {
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6">
       <div className="mx-auto max-w-2xl">
-        <Link href="/painel/doador" className="flex items-center gap-2 text-sm font-semibold text-emerald-700">
+        <Link
+          href="/painel/doador"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 hover:text-emerald-800"
+        >
           <ArrowLeft className="h-4 w-4" />
           Voltar ao Painel do Doador
         </Link>

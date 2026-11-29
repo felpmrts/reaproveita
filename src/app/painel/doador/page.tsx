@@ -4,6 +4,7 @@ import { Store, ArrowLeft, ShieldCheck, Plus, ClipboardList, ArrowRight } from '
 import { ForbiddenError, UnauthorizedError, requireRole } from '@/lib/rbac';
 import { getEstablishmentRepository } from '@/repositories/establishment.repository';
 import { listDonorReceivedReservations } from '@/services/reservation.service';
+import { DonorDashboard } from '@/components/donor/DonorDashboard';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,6 +64,10 @@ export default async function PainelDoadorPage() {
               <ClipboardList className="h-4 w-4" />
               Reservas recebidas ({reservationsData.summary.active} ativas)
             </Link>
+          </div>
+
+          <div className="mt-8">
+            <DonorDashboard />
           </div>
 
           <section className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
