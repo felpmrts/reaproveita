@@ -1151,6 +1151,27 @@ export async function getCompletedFoodRescuedMetrics(): Promise<CompletedFoodRes
   };
 }
 
+export interface AdminDashboardMetrics extends CompletedFoodRescuedMetrics {
+  publishedOffersCount: number;
+  reservationsCount: number;
+}
+
+export async function getAdminDashboardMetrics(): Promise<AdminDashboardMetrics> {
+  if (useSupabase()) {
+    const { data, error } = await createSupabaseAdminClient().rpc('get_admin_dashboard_metrics');
+    if (error || !data) throw new Error(error?.message ?? 'Indicadores administrativos indisponíveis.');
+    return data as AdminDashboardMetrics;
+  }
+
+  const publishedOffersCount = store.foodBatches?.size ?? 0;
+  const reservationsCount = reservationStore.foodBatchReservations?.size ?? 0;
+  return {
+    publishedOffersCount,
+    reservationsCount,
+    ...await getCompletedFoodRescuedMetrics(),
+  };
+}
+
 export async function createFoodBatchReservation(
   receiverId: string,
   input: { batchId: string; quantity: number; requestId: string }

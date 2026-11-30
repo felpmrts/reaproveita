@@ -2,8 +2,10 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { ShieldCheck, ArrowLeft } from 'lucide-react';
 import { ForbiddenError, UnauthorizedError, requireRole } from '@/lib/rbac';
-import { getCompletedFoodRescuedMetrics } from '@/services/reservation.service';
+import { getAdminDashboardMetrics } from '@/repositories/food-batch.repository';
 import { AdminConsole } from '@/components/admin/AdminConsole';
+
+const numberFormat = new Intl.NumberFormat('pt-BR');
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +19,17 @@ export default async function PainelAdminPage() {
     redirect('/');
   }
 
-  const rescuedMetrics = await getCompletedFoodRescuedMetrics();
+  const metrics = await getAdminDashboardMetrics();
+  const indicators = [
+    { label: 'Ofertas publicadas', value: metrics.publishedOffersCount },
+    { label: 'Reservas registradas', value: metrics.reservationsCount },
+    { label: 'Retiradas concluídas', value: metrics.completedReservationsCount },
+    {
+      label: 'Alimentos efetivamente resgatados',
+      value: metrics.rescuedUnits,
+      unit: metrics.rescuedUnits === 1 ? 'unidade' : 'unidades',
+    },
+  ];
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6">
@@ -49,29 +61,29 @@ export default async function PainelAdminPage() {
             auditoria e governança da plataforma.
           </p>
 
-          <section
-            aria-label="Indicadores globais de alimentos resgatados"
-            className="mt-6 grid gap-3 sm:grid-cols-2"
-          >
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-800">
-                Alimentos efetivamente resgatados
-              </p>
-              <p className="mt-1 text-2xl font-bold text-emerald-950">
-                {rescuedMetrics.rescuedUnits}{' '}
-                <span className="text-sm font-semibold">
-                  {rescuedMetrics.rescuedUnits === 1 ? 'unidade' : 'unidades'}
-                </span>
-              </p>
-            </div>
-            <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-sky-800">
-                Retiradas presenciais confirmadas
-              </p>
-              <p className="mt-1 text-2xl font-bold text-sky-950">
-                {rescuedMetrics.completedReservationsCount}
-              </p>
-            </div>
+          <section aria-labelledby="indicadores-globais" className="mt-6">
+            <h2 id="indicadores-globais" className="font-semibold text-slate-900">
+              Indicadores globais
+            </h2>
+            <p className="mt-1 text-sm text-slate-600">
+              Totais de todos os estabelecimentos. O volume resgatado inclui apenas retiradas confirmadas.
+            </p>
+            <dl className="mt-3 grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {indicators.map(({ label, value, unit }) => (
+                <div
+                  key={label}
+                  className={unit
+                    ? 'rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-emerald-950'
+                    : 'rounded-xl border border-slate-200 bg-slate-50 p-4 text-slate-900'}
+                >
+                  <dt className="text-sm font-medium">{label}</dt>
+                  <dd className="mt-2 text-3xl font-bold tabular-nums">
+                    {numberFormat.format(value)}
+                    {unit && <span className="ml-1 text-sm font-semibold">{unit}</span>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </section>
 
           <AdminConsole />
