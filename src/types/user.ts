@@ -25,6 +25,7 @@ export interface UserEntity {
   role: UserRole;
   phone?: string | null;
   isActive: boolean;
+  isPrimaryAdmin?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -39,6 +40,7 @@ export interface PublicUser {
   role: UserRole;
   phone?: string | null;
   isActive: boolean;
+  isPrimaryAdmin?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -53,6 +55,7 @@ export interface CreateUserRecordInput {
   role: UserRole;
   phone?: string | null;
   authUserId?: string | null;
+  isPrimaryAdmin?: boolean;
 }
 
 /**

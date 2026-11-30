@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { CreateEstablishmentInput, UpdateEstablishmentInput } from '@/schemas/establishment.schema';
 import { createSupabaseAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import { EstablishmentEntity, EstablishmentStatus } from '@/types/establishment';
-import type { AdminAuditEntry } from '@/types/admin';
+import type { AdminAction, AdminAuditEntry, AdminEstablishmentRecord } from '@/types/admin';
 
 export class DuplicateCnpjError extends Error {
   public readonly code = 'CNPJ_ALREADY_EXISTS' as const;
@@ -12,6 +12,7 @@ export class DuplicateCnpjError extends Error {
     this.name = 'DuplicateCnpjError';
   }
 }
+
 export interface IEstablishmentRepository {
   create(ownerId: string, input: CreateEstablishmentInput): Promise<EstablishmentEntity>;
   findById(id: string): Promise<EstablishmentEntity | null>;
@@ -23,19 +24,57 @@ export interface IEstablishmentRepository {
   clear?(): Promise<void>;
 }
 
+const MODERATION_TARGET_STATUS: Record<AdminAction, EstablishmentStatus> = {
+  APPROVE_ESTABLISHMENT: 'APPROVED',
+  REJECT_ESTABLISHMENT: 'REJECTED',
+  SUSPEND_ESTABLISHMENT: 'SUSPENDED',
+};
+
+function toAdminEstablishmentRecord(est: EstablishmentEntity): AdminEstablishmentRecord {
+  return {
+    id: est.id,
+    name: est.name,
+    cnpj: est.cnpj,
+    email: est.email,
+    phone: est.phone,
+    zipCode: est.zipCode,
+    street: est.street,
+    number: est.number,
+    complement: est.complement ?? null,
+    neighborhood: est.neighborhood,
+    city: est.city,
+    state: est.state,
+    latitude: est.latitude ?? null,
+    longitude: est.longitude ?? null,
+    status: est.status,
+    reviewNotes: est.reviewNotes ?? null,
+    reviewedAt: est.reviewedAt ?? null,
+    createdAt: est.createdAt,
+  };
+}
+
 export class InMemoryEstablishmentRepository implements IEstablishmentRepository {
   private establishments = new Map<string, EstablishmentEntity>();
   private establishmentIdByCnpj = new Map<string, string>();
   private adminAudit: AdminAuditEntry[] = [];
 
-  listForAdmin(offset: number, limit: number) {
+  listForAdmin(offset: number, limit: number, status?: EstablishmentStatus): AdminEstablishmentRecord[] {
     return Array.from(this.establishments.values())
+      .filter((item) => !status || item.status === status)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
       .slice(offset, offset + limit)
-      .map(({ id, name, cnpj, city, state, status }) => ({ id, name, cnpj, city, state, status }));
+      .map(toAdminEstablishmentRecord);
   }
 
-  listAdminAudit(offset: number, limit: number) {
+  countPending(): number {
+    let pending = 0;
+    for (const item of Array.from(this.establishments.values())) {
+      if (item.status === 'PENDING') pending += 1;
+    }
+    return pending;
+  }
+
+  listAdminAudit(offset: number, limit: number): AdminAuditEntry[] {
     return this.adminAudit.slice(offset, offset + limit);
   }
 
@@ -46,16 +85,29 @@ export class InMemoryEstablishmentRepository implements IEstablishmentRepository
   moderate(input: Pick<AdminAuditEntry, 'actorId' | 'establishmentId' | 'action' | 'reason' | 'previousStatus'>) {
     const current = this.establishments.get(input.establishmentId);
     if (!current) return { outcome: 'NOT_FOUND' as const };
-    const newStatus = input.action === 'APPROVE_ESTABLISHMENT' ? 'APPROVED' : 'SUSPENDED';
+    const newStatus = MODERATION_TARGET_STATUS[input.action];
     if (current.status !== input.previousStatus || current.status === newStatus) {
       return { outcome: 'CONFLICT' as const };
     }
 
+    const trimmedReason = input.reason.trim();
+    const now = new Date().toISOString();
     const entry = {
-      ...input, id: randomUUID(), establishmentName: current.name,
-      newStatus, createdAt: new Date().toISOString(),
+      ...input,
+      reason: trimmedReason,
+      id: randomUUID(),
+      establishmentName: current.name,
+      newStatus,
+      createdAt: now,
     } satisfies AdminAuditEntry;
-    this.establishments.set(current.id, { ...current, status: newStatus, updatedAt: entry.createdAt });
+
+    this.establishments.set(current.id, {
+      ...current,
+      status: newStatus,
+      reviewNotes: newStatus === 'APPROVED' ? null : trimmedReason,
+      reviewedAt: now,
+      updatedAt: now,
+    });
     this.adminAudit.unshift(entry);
     return { outcome: 'UPDATED' as const, entry };
   }
@@ -76,6 +128,8 @@ export class InMemoryEstablishmentRepository implements IEstablishmentRepository
         && !isSupabaseConfigured()
         ? 'APPROVED'
         : 'PENDING',
+      reviewNotes: null,
+      reviewedAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -117,7 +171,14 @@ export class InMemoryEstablishmentRepository implements IEstablishmentRepository
     const current = this.establishments.get(id);
     if (!current || current.ownerId !== ownerId) return null;
 
-    const updated = { ...current, ...patch, updatedAt: new Date().toISOString() };
+    const { resubmitForReview, ...fields } = patch;
+    const shouldResubmit = resubmitForReview === true && current.status === 'REJECTED';
+    const updated: EstablishmentEntity = {
+      ...current,
+      ...fields,
+      ...(shouldResubmit ? { status: 'PENDING', reviewNotes: null, reviewedAt: null } : {}),
+      updatedAt: new Date().toISOString(),
+    };
     this.establishments.set(id, updated);
     return updated;
   }
@@ -146,6 +207,8 @@ type EstablishmentRow = {
   latitude: number | null;
   longitude: number | null;
   status: EstablishmentEntity['status'];
+  review_notes?: string | null;
+  reviewed_at?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -168,6 +231,8 @@ function fromRow(row: EstablishmentRow): EstablishmentEntity {
     latitude: row.latitude,
     longitude: row.longitude,
     status: row.status,
+    reviewNotes: row.review_notes ?? null,
+    reviewedAt: row.reviewed_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -185,15 +250,34 @@ function isMissingEstablishmentsTableError(error: { code?: string; message?: str
 
 export class SupabaseEstablishmentRepository implements IEstablishmentRepository {
   async updateOwned(id: string, ownerId: string, patch: UpdateEstablishmentInput): Promise<EstablishmentEntity | null> {
-    const { zipCode, ...fields } = patch;
-    const { data, error } = await createSupabaseAdminClient()
+    const { zipCode, resubmitForReview, ...fields } = patch;
+    const supabase = createSupabaseAdminClient();
+    let shouldResubmit = false;
+
+    if (resubmitForReview === true) {
+      const current = await this.findById(id);
+      if (!current || current.ownerId !== ownerId) return null;
+      shouldResubmit = current.status === 'REJECTED';
+    }
+
+    const updatePayload: Record<string, unknown> = {
+      ...fields,
+      ...(zipCode !== undefined ? { zip_code: zipCode } : {}),
+      ...(shouldResubmit ? { status: 'PENDING', review_notes: null, reviewed_at: null } : {}),
+      updated_at: new Date().toISOString(),
+    };
+
+    const { data, error } = await supabase
       .from('establishments')
-      .update({ ...fields, zip_code: zipCode, updated_at: new Date().toISOString() })
+      .update(updatePayload)
       .eq('id', id)
       .eq('owner_id', ownerId)
       .select('*')
       .maybeSingle();
 
+    if (isMissingEstablishmentsTableError(error)) {
+      return getInMemoryEstablishmentRepository().updateOwned(id, ownerId, patch);
+    }
     if (error) throw new Error(error.message);
     return data ? fromRow(data as EstablishmentRow) : null;
   }

@@ -1,9 +1,12 @@
 import { randomUUID } from 'crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { POST as confirmPickup } from '@/app/api/donor/reservations/[id]/confirm-pickup/route';
 import { GET, POST } from '@/app/api/receiver/reservations/route';
-import { clearFoodBatchesStore, findFoodBatchById, listFoodBatchReservations, type FoodBatch } from '@/repositories/food-batch.repository';
+import { clearFoodBatchesStore, findFoodBatchById, getFoodBatchHistory, listFoodBatchReservations, type FoodBatch } from '@/repositories/food-batch.repository';
 import { getInMemoryUserRepository } from '@/repositories/user.repository';
 import { getInMemoryEstablishmentRepository } from '@/repositories/establishment.repository';
 import type { UserEntity } from '@/types/user';
@@ -21,6 +24,7 @@ function authenticate(user?: UserEntity) {
 
 beforeEach(async () => {
   clearFoodBatchesStore();
+  await getInMemoryEstablishmentRepository().clear();
   const users = getInMemoryUserRepository();
   await users.clear();
   receiver = await users.create({ name: 'Receptor', email: 'receiver@test.com', passwordHash: 'hash', role: 'RECEIVER' });
@@ -42,16 +46,68 @@ function reserve(quantity: unknown, requestId = randomUUID()) {
   }));
 }
 
-it('reserva parcialmente e depois esgota o saldo, gerando identificadores', async () => {
+it('reserva parcialmente, encerra automaticamente o lote ao esgotar o último item e registra histórico', async () => {
   const first = await reserve(4);
   expect(first.status).toBe(201);
   expect((await first.json()).data).toMatchObject({ id: expect.any(String), quantity: 4, receiverId: receiver.id });
-  expect((await findFoodBatchById(batch.id))?.availableQuantity).toBe(6);
-  expect((await reserve(6)).status).toBe(201);
+  expect(await findFoodBatchById(batch.id)).toMatchObject({ availableQuantity: 6, status: 'ACTIVE' });
+
+  const last = await reserve(6);
+  expect(last.status).toBe(201);
   expect((await reserve(1)).status).toBe(409);
-  expect((await findFoodBatchById(batch.id))?.availableQuantity).toBe(0);
+
+  const depleted = await findFoodBatchById(batch.id);
+  expect(depleted).toMatchObject({ availableQuantity: 0, status: 'CLOSED', revision: 1 });
+  expect(await getFoodBatchHistory(batch.id)).toMatchObject([
+    {
+      reason: 'AUTOMATIC_CLOSURE',
+      revision: 1,
+      previous: { status: 'ACTIVE', availableQuantity: 6 },
+      current: { status: 'CLOSED', availableQuantity: 0 },
+    },
+  ]);
   expect(await listFoodBatchReservations(receiver.id)).toHaveLength(2);
   expect(await listFoodBatchReservations(randomUUID())).toEqual([]);
+});
+
+it('permite confirmar a retirada presencial mesmo após o encerramento automático do último item', async () => {
+  const donor = await getInMemoryUserRepository().create({
+    name: 'Doador Padaria', email: 'doador-padaria@test.com', passwordHash: 'hash', role: 'DONOR',
+  });
+  const establishment = await getInMemoryEstablishmentRepository().create(donor.id, {
+    name: 'Padaria Centro', cnpj: '11222333000181', email: 'padaria@test.com', phone: '34999990000',
+    zipCode: '38400100', street: 'Avenida Brasil', number: '10', neighborhood: 'Centro',
+    city: 'Uberlândia', state: 'MG', latitude: -18.9, longitude: -48.3,
+  });
+  await getInMemoryEstablishmentRepository().updateStatus(establishment.id, 'APPROVED');
+  store.foodBatches!.set(batch.id, { ...batch, establishmentId: establishment.id, publishedBy: donor.id });
+
+  const res = await reserve(10);
+  expect(res.status).toBe(201);
+  const { id: reservationId } = (await res.json()).data;
+  expect((await findFoodBatchById(batch.id))?.status).toBe('CLOSED');
+
+  authenticate(donor);
+  const pickupRes = await confirmPickup(
+    new NextRequest(`http://localhost/api/donor/reservations/${reservationId}/confirm-pickup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ requestId: randomUUID() }),
+    }),
+    { params: { id: reservationId } }
+  );
+  expect(pickupRes.status).toBe(200);
+  expect((await pickupRes.json()).data.status).toBe('COMPLETED');
+});
+
+it('mantém contrato SQL de encerramento automático na migration 20261130000002', () => {
+  const sql = readFileSync(
+    resolve(process.cwd(), 'supabase/migrations/20261130000002_auto_close_depleted_food_batch.sql'),
+    'utf8'
+  );
+  expect(sql).toContain('CREATE OR REPLACE FUNCTION public.reserve_food_batch');
+  expect(sql).toContain("WHEN remaining_quantity = 0 THEN 'CLOSED'");
+  expect(sql).toContain("WHERE status = 'ACTIVE'");
 });
 
 it('pedidos concorrentes não ultrapassam estoque', async () => {

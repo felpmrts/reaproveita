@@ -1,7 +1,9 @@
 import { randomUUID } from 'crypto';
-import { CreateUserRecordInput, UserEntity } from '@/types/user';
-import { UpdateUserProfileInput } from '@/schemas/user.schema';
+import { hashPassword } from '@/lib/password';
 import { createSupabaseAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
+import { UpdateUserProfileInput } from '@/schemas/user.schema';
+import type { AdminRoleAuditEntry, AdminUserRecord } from '@/types/admin';
+import { CreateUserRecordInput, UserEntity, UserRole } from '@/types/user';
 
 export class DuplicateEmailError extends Error {
   public readonly code = 'EMAIL_ALREADY_EXISTS' as const;
@@ -21,6 +23,18 @@ export interface IUserRepository {
   clear?(): Promise<void>;
 }
 
+export type AdminRoleChangeOutcome =
+  | { outcome: 'UPDATED'; user: AdminUserRecord; entry: AdminRoleAuditEntry }
+  | {
+      outcome:
+        | 'NOT_FOUND'
+        | 'CONFLICT'
+        | 'PRIMARY_ADMIN_PROTECTED'
+        | 'SELF_DEMOTION_FORBIDDEN'
+        | 'INVALID_TRANSITION'
+        | 'FORBIDDEN';
+    };
+
 /**
  * Repositório em memória com garantia de unicidade case-insensitive no e-mail (RN01).
  * Utilizado em ambiente de desenvolvimento local (quando Supabase não está configurado) e testes automatizados.
@@ -28,12 +42,100 @@ export interface IUserRepository {
 export class InMemoryUserRepository implements IUserRepository {
   private usersById = new Map<string, UserEntity>();
   private userIdByEmail = new Map<string, string>();
+  private roleAudit: AdminRoleAuditEntry[] = [];
 
-  listForAdmin(offset: number, limit: number) {
+  listForAdmin(offset: number, limit: number): AdminUserRecord[] {
     return Array.from(this.usersById.values())
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
       .slice(offset, offset + limit)
       .map(({ id, name, email, role, isActive }) => ({ id, name, email, role, isActive }));
+  }
+
+  getPrimaryAdminId(): string | null {
+    const activeAdmins = Array.from(this.usersById.values()).filter(
+      (user) => user.role === 'ADMIN' && user.isActive
+    );
+    if (activeAdmins.length === 0) return null;
+
+    const explicitPrimary = activeAdmins.find((user) => user.isPrimaryAdmin);
+    if (explicitPrimary) return explicitPrimary.id;
+
+    const [oldestAdmin] = activeAdmins.sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)
+    );
+    return oldestAdmin?.id ?? null;
+  }
+
+  listRoleAudit(offset: number, limit: number): AdminRoleAuditEntry[] {
+    return this.roleAudit.slice(offset, offset + limit);
+  }
+
+  changeUserRole(input: {
+    actorId: string;
+    targetUserId: string;
+    targetRole: UserRole;
+    reason: string;
+  }): AdminRoleChangeOutcome {
+    const actor = this.usersById.get(input.actorId);
+    if (!actor || !actor.isActive || actor.role !== 'ADMIN') {
+      return { outcome: 'FORBIDDEN' };
+    }
+
+    const target = this.usersById.get(input.targetUserId);
+    if (!target) {
+      return { outcome: 'NOT_FOUND' };
+    }
+
+    if (target.role === input.targetRole) {
+      return { outcome: 'CONFLICT' };
+    }
+
+    if (target.role !== 'ADMIN' && input.targetRole !== 'ADMIN') {
+      return { outcome: 'INVALID_TRANSITION' };
+    }
+
+    if (target.role === 'ADMIN' && input.targetRole !== 'ADMIN') {
+      if (target.id === this.getPrimaryAdminId() || target.isPrimaryAdmin) {
+        return { outcome: 'PRIMARY_ADMIN_PROTECTED' };
+      }
+      if (target.id === actor.id) {
+        return { outcome: 'SELF_DEMOTION_FORBIDDEN' };
+      }
+    }
+
+    const now = new Date().toISOString();
+    const updatedUser: UserEntity = {
+      ...target,
+      role: input.targetRole,
+      updatedAt: now,
+    };
+    this.usersById.set(target.id, updatedUser);
+
+    const entry: AdminRoleAuditEntry = {
+      id: randomUUID(),
+      actorId: actor.id,
+      targetUserId: target.id,
+      targetUserName: target.name,
+      targetUserEmail: target.email,
+      action: input.targetRole === 'ADMIN' ? 'PROMOTE_TO_ADMIN' : 'DEMOTE_FROM_ADMIN',
+      previousRole: target.role,
+      newRole: input.targetRole,
+      reason: input.reason.trim(),
+      createdAt: now,
+    };
+    this.roleAudit.unshift(entry);
+
+    return {
+      outcome: 'UPDATED',
+      user: {
+        id: updatedUser.id,
+        name: updatedUser.name,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        isActive: updatedUser.isActive,
+      },
+      entry,
+    };
   }
 
   async findByEmail(email: string): Promise<UserEntity | null> {
@@ -71,6 +173,7 @@ export class InMemoryUserRepository implements IUserRepository {
       role: input.role,
       phone: input.phone ?? null,
       isActive: true,
+      isPrimaryAdmin: Boolean(input.isPrimaryAdmin && input.role === 'ADMIN'),
       createdAt: now,
       updatedAt: now,
     };
@@ -99,7 +202,38 @@ export class InMemoryUserRepository implements IUserRepository {
   async clear(): Promise<void> {
     this.usersById.clear();
     this.userIdByEmail.clear();
+    this.roleAudit = [];
   }
+}
+
+type SupabaseUserRow = {
+  id: string;
+  auth_user_id: string | null;
+  name: string;
+  email: string;
+  password_hash: string;
+  role: UserRole;
+  phone: string | null;
+  is_active: boolean;
+  is_primary_admin?: boolean | null;
+  created_at: string;
+  updated_at: string;
+};
+
+function mapSupabaseUserRow(row: SupabaseUserRow): UserEntity {
+  return {
+    id: row.id,
+    authUserId: row.auth_user_id,
+    name: row.name,
+    email: row.email,
+    passwordHash: row.password_hash,
+    role: row.role,
+    phone: row.phone,
+    isActive: row.is_active,
+    isPrimaryAdmin: Boolean(row.is_primary_admin),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 /**
@@ -122,19 +256,7 @@ export class SupabaseUserRepository implements IUserRepository {
     }
 
     if (!data) return null;
-
-    return {
-      id: data.id,
-      authUserId: data.auth_user_id,
-      name: data.name,
-      email: data.email,
-      passwordHash: data.password_hash,
-      role: data.role,
-      phone: data.phone,
-      isActive: data.is_active,
-      createdAt: data.created_at,
-      updatedAt: data.updated_at,
-    };
+    return mapSupabaseUserRow(data as SupabaseUserRow);
   }
 
   async findById(id: string): Promise<UserEntity | null> {
@@ -151,19 +273,7 @@ export class SupabaseUserRepository implements IUserRepository {
     }
 
     if (!data) return null;
-
-    return {
-      id: data.id,
-      authUserId: data.auth_user_id,
-      name: data.name,
-      email: data.email,
-      passwordHash: data.password_hash,
-      role: data.role,
-      phone: data.phone,
-      isActive: data.is_active,
-      createdAt: data.created_at,
-      updatedAt: data.updated_at,
-    };
+    return mapSupabaseUserRow(data as SupabaseUserRow);
   }
 
   async findByIds(ids: string[]): Promise<UserEntity[]> {
@@ -180,18 +290,7 @@ export class SupabaseUserRepository implements IUserRepository {
       throw new Error(`Erro ao consultar usuários por IDs: ${error.message}`);
     }
 
-    return (data ?? []).map((row) => ({
-      id: row.id,
-      authUserId: row.auth_user_id,
-      name: row.name,
-      email: row.email,
-      passwordHash: row.password_hash,
-      role: row.role,
-      phone: row.phone,
-      isActive: row.is_active,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    }));
+    return ((data ?? []) as SupabaseUserRow[]).map(mapSupabaseUserRow);
   }
 
   async create(input: CreateUserRecordInput): Promise<UserEntity> {
@@ -213,42 +312,26 @@ export class SupabaseUserRepository implements IUserRepository {
       .single();
 
     if (error) {
-      // Código 23505 no PostgreSQL = unique_violation (RN01)
       if (error.code === '23505' || error.message.toLowerCase().includes('unique')) {
         throw new DuplicateEmailError(normalizedEmail);
       }
       throw new Error(`Erro ao persistir usuário no banco de dados: ${error.message}`);
     }
 
-    return {
-      id: data.id,
-      authUserId: data.auth_user_id,
-      name: data.name,
-      email: data.email,
-      passwordHash: data.password_hash,
-      role: data.role,
-      phone: data.phone,
-      isActive: data.is_active,
-      createdAt: data.created_at,
-      updatedAt: data.updated_at,
-    };
+    return mapSupabaseUserRow(data as SupabaseUserRow);
   }
 
   async update(id: string, input: UpdateUserProfileInput): Promise<UserEntity | null> {
     const supabase = createSupabaseAdminClient();
-    
-    // Constrói objeto de atualização mapeando apenas os campos fornecidos para o formato do banco
-    const updateData: Record<string, any> = {};
+
+    const updateData: Record<string, unknown> = {};
     if (input.name !== undefined) updateData.name = input.name;
     if (input.phone !== undefined) updateData.phone = input.phone;
-    
-    // Se não houver nada para atualizar, retorna o registro atual
+
     if (Object.keys(updateData).length === 0) {
       return this.findById(id);
     }
-    
-    // Delega ao banco de dados a atualização do updated_at (por trigger) 
-    // ou faz explicitamente se não houver trigger (assumindo que seja necessário fazer manual)
+
     updateData.updated_at = new Date().toISOString();
 
     const { data, error } = await supabase
@@ -263,32 +346,38 @@ export class SupabaseUserRepository implements IUserRepository {
     }
 
     if (!data) return null;
-
-    return {
-      id: data.id,
-      authUserId: data.auth_user_id,
-      name: data.name,
-      email: data.email,
-      passwordHash: data.password_hash,
-      role: data.role,
-      phone: data.phone,
-      isActive: data.is_active,
-      createdAt: data.created_at,
-      updatedAt: data.updated_at,
-    };
+    return mapSupabaseUserRow(data as SupabaseUserRow);
   }
 }
 
-// Singleton global para manter estado consistente em memória durante dev/testes
 const globalForUserRepository = globalThis as unknown as {
   inMemoryUserRepository?: InMemoryUserRepository;
   activeUserRepository?: IUserRepository;
 };
 
+function ensureDevInMemoryAdmin(repo: InMemoryUserRepository): void {
+  if (process.env.NODE_ENV !== 'development' || isSupabaseConfigured()) return;
+  const email = process.env.DEV_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.DEV_ADMIN_PASSWORD;
+  if (!email || !password || password.length < 8) return;
+
+  const existing = repo.listForAdmin(0, 100).some((user) => user.email === email);
+  if (existing) return;
+
+  void repo.create({
+    name: process.env.DEV_ADMIN_NAME?.trim() || 'Administrador Principal',
+    email,
+    passwordHash: hashPassword(password),
+    role: 'ADMIN',
+    isPrimaryAdmin: true,
+  });
+}
+
 export function getInMemoryUserRepository(): InMemoryUserRepository {
   if (!globalForUserRepository.inMemoryUserRepository) {
     globalForUserRepository.inMemoryUserRepository = new InMemoryUserRepository();
   }
+  ensureDevInMemoryAdmin(globalForUserRepository.inMemoryUserRepository);
   return globalForUserRepository.inMemoryUserRepository;
 }
 

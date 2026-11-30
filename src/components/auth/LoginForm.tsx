@@ -70,8 +70,9 @@ export function LoginForm() {
       }
 
       // 3. Gerenciamento de Sessão no Client-side
-      // Após o sucesso, redireciona o usuário para a página inicial (Hub) e atualiza os Server Components
-      router.push('/');
+      // Administradores vão direto para o painel administrativo; demais perfis seguem para a Central
+      const destination = result.data.role === 'ADMIN' ? '/painel/admin' : '/';
+      router.push(destination);
       router.refresh();
     } catch {
       setBannerError('Falha de comunicação com o servidor. Tente novamente.');

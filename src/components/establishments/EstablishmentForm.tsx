@@ -112,7 +112,10 @@ export function EstablishmentForm({ establishment }: { establishment?: Establish
 
     const { cnpj, ...editableValues } = values;
     const result = establishment
-      ? updateEstablishmentSchema.safeParse(editableValues)
+      ? updateEstablishmentSchema.safeParse({
+          ...editableValues,
+          ...(establishment.status === 'REJECTED' ? { resubmitForReview: true } : {}),
+        })
       : createEstablishmentSchema.safeParse({ cnpj, ...editableValues });
     if (!result.success) {
       setErrors(result.error.flatten().fieldErrors);
@@ -168,6 +171,12 @@ export function EstablishmentForm({ establishment }: { establishment?: Establish
 
   return (
     <form onSubmit={handleSubmit} className="space-y-7" noValidate>
+      {establishment?.status === 'REJECTED' && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <strong>Reenvio para análise:</strong> este estabelecimento foi rejeitado anteriormente
+          {establishment.reviewNotes ? ` (${establishment.reviewNotes})` : ''}. Ao salvar as alterações, ele voltará para análise administrativa.
+        </div>
+      )}
       {banner && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{banner}</div>}
 
       <section>
@@ -210,7 +219,13 @@ export function EstablishmentForm({ establishment }: { establishment?: Establish
 
       <button type="submit" disabled={isSubmitting || isLocating} className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">
         {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-        {isSubmitting ? 'Enviando...' : establishment ? 'Salvar alterações' : 'Cadastrar estabelecimento'}
+        {isSubmitting
+          ? 'Enviando...'
+          : establishment?.status === 'REJECTED'
+            ? 'Salvar e reenviar para análise'
+            : establishment
+              ? 'Salvar alterações'
+              : 'Cadastrar estabelecimento'}
       </button>
     </form>
   );

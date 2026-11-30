@@ -7,7 +7,7 @@ export class FoodBatchPublicationConflict extends Error {}
 
 export type FoodBatchStatus = 'ACTIVE' | 'INACTIVE' | 'CLOSED' | 'EXPIRED';
 
-export type FoodBatchHistoryReason = 'MANUAL_UPDATE' | 'AUTOMATIC_EXPIRATION';
+export type FoodBatchHistoryReason = 'MANUAL_UPDATE' | 'AUTOMATIC_EXPIRATION' | 'AUTOMATIC_CLOSURE';
 
 export type FoodBatch = PublishFoodBatchInput & {
   id: string;
@@ -1156,11 +1156,37 @@ export interface AdminDashboardMetrics extends CompletedFoodRescuedMetrics {
   reservationsCount: number;
 }
 
+function isMissingMetricsDependencyError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  if (error.code === '42883' || error.code === '42P01' || error.code === 'PGRST202' || error.code === 'PGRST205') {
+    return true;
+  }
+  const message = error.message?.toLowerCase() ?? '';
+  return (
+    message.includes('does not exist') ||
+    message.includes('schema cache') ||
+    message.includes('could not find the function')
+  );
+}
+
 export async function getAdminDashboardMetrics(): Promise<AdminDashboardMetrics> {
   if (useSupabase()) {
-    const { data, error } = await createSupabaseAdminClient().rpc('get_admin_dashboard_metrics');
-    if (error || !data) throw new Error(error?.message ?? 'Indicadores administrativos indisponíveis.');
-    return data as AdminDashboardMetrics;
+    const supabase = createSupabaseAdminClient();
+    const { data, error } = await supabase.rpc('get_admin_dashboard_metrics');
+    if (!error && data) return data as AdminDashboardMetrics;
+    if (!isMissingMetricsDependencyError(error)) {
+      throw new Error(error?.message ?? 'Indicadores administrativos indisponíveis.');
+    }
+
+    const batchesCount = await supabase
+      .from('food_batches')
+      .select('id', { count: 'exact', head: true });
+    return {
+      publishedOffersCount: batchesCount.error ? 0 : (batchesCount.count ?? 0),
+      reservationsCount: 0,
+      completedReservationsCount: 0,
+      rescuedUnits: 0,
+    };
   }
 
   const publishedOffersCount = store.foodBatches?.size ?? 0;
@@ -1211,6 +1237,9 @@ export async function createFoodBatchReservation(
   if (batch.status === 'EXPIRED' || Date.parse(batch.expiresAt) <= now.getTime() || Date.parse(batch.pickupEndsAt) <= now.getTime()) {
     throw new FoodBatchUnavailableForReservationError('EXPIRED');
   }
+  if (batch.status === 'CLOSED') {
+    throw new FoodBatchUnavailableForReservationError('CLOSED');
+  }
   if (batch.status !== 'ACTIVE' || !batch.fitForConsumption) {
     throw new FoodBatchUnavailableForReservationError('INACTIVE');
   }
@@ -1218,7 +1247,23 @@ export async function createFoodBatchReservation(
   const reservation: FoodBatchReservation = {
     ...input, id: randomUUID(), receiverId, batchTitle: batch.name, status: 'ACTIVE', createdAt: now.toISOString(),
   };
-  store.foodBatches!.set(batch.id, { ...batch, availableQuantity: batch.availableQuantity - input.quantity });
+  const remainingQuantity = batch.availableQuantity - input.quantity;
+  const updatedBatch: FoodBatch = remainingQuantity === 0
+    ? { ...batch, availableQuantity: 0, status: 'CLOSED', revision: batch.revision + 1 }
+    : { ...batch, availableQuantity: remainingQuantity };
+  store.foodBatches!.set(batch.id, updatedBatch);
+  if (remainingQuantity === 0) {
+    store.foodBatchHistory ??= new Map();
+    const history = store.foodBatchHistory.get(batch.id) ?? [];
+    history.push({
+      changedAt: now.toISOString(),
+      reason: 'AUTOMATIC_CLOSURE',
+      revision: updatedBatch.revision,
+      previous: batch,
+      current: updatedBatch,
+    });
+    store.foodBatchHistory.set(batch.id, history);
+  }
   reservationStore.foodBatchReservations.set(key, reservation);
   return reservation;
 }
