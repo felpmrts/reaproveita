@@ -162,7 +162,7 @@ sequenceDiagram
     R->>API: Reserva Qtd (batchId, quantity, requestId)
     API->>DB: Executa RPC com lock de idempotência + FOR UPDATE
     alt Saldo suficiente e lote ACTIVE no prazo
-        DB->>DB: Abate estoque; se saldo == 0, altera status para CLOSED
+        DB->>DB: Abate estoque e altera status para CLOSED se saldo chegar a 0
         DB-->>API: Retorna reserva ACTIVE (HTTP 201)
         API-->>R: Código da reserva gerado para retirada presencial
     else Estoque insuficiente, expirado ou CLOSED
