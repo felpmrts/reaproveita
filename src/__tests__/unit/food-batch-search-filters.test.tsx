@@ -25,6 +25,8 @@ function makeOffer(overrides: Partial<FoodBatchCatalogItem> = {}): FoodBatchCata
       neighborhood: 'Centro',
       city: 'Uberlândia',
       state: 'MG',
+      latitude: -18.9186,
+      longitude: -48.2772,
     },
     urgency: {
       level: 'HIGH',

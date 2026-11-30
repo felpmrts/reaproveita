@@ -451,6 +451,7 @@ export async function getFoodBatchDetails(
   if (!batch) return null;
 
   const establishment = await getEstablishmentRepository().findById(batch.establishmentId);
+  if (establishment?.status === 'SUSPENDED') return null;
   const urgency = calculateFoodBatchUrgency(batch, now);
   const availability = evaluateFoodBatchAvailability(batch, now);
 

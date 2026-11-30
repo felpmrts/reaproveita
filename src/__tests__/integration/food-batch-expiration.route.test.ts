@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { serializeSession } from '@/lib/admin-session';
 import { POST as EXPIRE } from '@/app/api/food-batches/expire/route';
 import { GET as GET_CATALOG, POST as PUBLISH } from '@/app/food-batches/route';
 import { GET as GET_DETAILS, PATCH as PATCH_BATCH } from '@/app/food-batches/[id]/route';
@@ -29,7 +30,7 @@ let establishmentId: string;
 
 function authenticate(user?: UserEntity) {
   vi.mocked(cookies).mockReturnValue({
-    get: () => (user ? { value: JSON.stringify({ email: user.email, role: user.role }) } : undefined),
+    get: () => (user ? { value: serializeSession(user) } : undefined),
   } as ReturnType<typeof cookies>);
 }
 

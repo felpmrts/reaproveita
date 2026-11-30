@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { createSupabaseAdminClient, isSupabaseConfigured } from '@/lib/supabase/server';
 import type { ManageFoodBatchInput, PublishFoodBatchInput } from '@/schemas/food-batch.schema';
+import { getInMemoryEstablishmentRepository } from '@/repositories/establishment.repository';
 
 export class FoodBatchPublicationConflict extends Error {}
 
@@ -80,6 +81,14 @@ function normalizeStoredBatch(batch: FoodBatch): FoodBatch {
 
 function localBatches(): FoodBatch[] {
   return Array.from(store.foodBatches?.values() ?? [], normalizeStoredBatch).reverse();
+}
+
+export function listLocalOffersForAdmin(offset: number, limit: number) {
+  expireOverdueFoodBatchesInMemory(new Date());
+  return localBatches()
+    .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt) || b.id.localeCompare(a.id))
+    .slice(offset, offset + limit)
+    .map(({ id, name, establishmentId, status, publishedAt }) => ({ id, name, establishmentId, status, publishedAt }));
 }
 
 function expireOverdueFoodBatchesInMemory(now: Date): FoodBatchExpirationResult {
@@ -506,6 +515,9 @@ export async function saveFoodBatch(donorId: string, input: PublishFoodBatchInpu
   }
 
   const publishedAt = new Date();
+  if (getInMemoryEstablishmentRepository().isSuspended(input.establishmentId)) {
+    throw new FoodBatchPublicationConflict();
+  }
   if (Date.parse(input.expiresAt) <= publishedAt.getTime() || Date.parse(input.pickupEndsAt) <= publishedAt.getTime()) {
     throw new FoodBatchPublicationConflict();
   }
@@ -1172,6 +1184,9 @@ export async function createFoodBatchReservation(
   const stored = store.foodBatches?.get(input.batchId);
   if (!stored) throw new FoodBatchUnavailableForReservationError('NOT_FOUND');
   const batch = normalizeStoredBatch(stored);
+  if (getInMemoryEstablishmentRepository().isSuspended(batch.establishmentId)) {
+    throw new FoodBatchUnavailableForReservationError('INACTIVE', 'O estabelecimento está suspenso.');
+  }
   if (batch.status === 'EXPIRED' || Date.parse(batch.expiresAt) <= now.getTime() || Date.parse(batch.pickupEndsAt) <= now.getTime()) {
     throw new FoodBatchUnavailableForReservationError('EXPIRED');
   }
