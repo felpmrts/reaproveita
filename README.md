@@ -1,8 +1,24 @@
-# Reaproveita
+~~~~# Reaproveita
 
 Uma plataforma web responsiva (PWA) que conecta estabelecimentos comerciais (restaurantes, padarias, mercados e hortifrutis) com pessoas físicas ou instituições sociais para reaproveitar alimentos próximos do vencimento ou excedentes do expediente.
 
 ---
+
+O painel administrativo (indicadores globais, validação de estabelecimentos, gestão de administradores e console de moderação) fica em `/painel/admin`.
+No Supabase, aplique as migrations pendentes, incluindo
+`20261129000001_create_admin_dashboard_metrics.sql`,
+`20261129000002_admin_establishment_moderation.sql` e
+`20261130000001_admin_establishment_review_workflow.sql`. Administradores com sessões anteriores à
+assinatura devem entrar novamente.
+
+### Criando o Administrador Principal
+
+- **Com Supabase configurado:** execute o script abaixo para criar ou promover o administrador principal (o administrador principal é protegido contra rebaixamento na plataforma):
+  ```bash
+  npm run admin:seed -- --email=admin@reaproveita.com --password=SuaSenhaForte123 --name="Administrador Principal"
+  ```
+- **Em desenvolvimento local sem Supabase (em memória):** defina `DEV_ADMIN_EMAIL` e `DEV_ADMIN_PASSWORD` no `.env.local` e faça login normalmente em `/login`.
+- Na aba **Usuários** do painel administrativo, administradores podem promover outros usuários (`DONOR`/`RECEIVER` → `ADMIN`) ou rebaixar administradores secundários, enquanto o administrador principal permanece protegido.
 
 ## Arquitetura & Stack Técnica
 

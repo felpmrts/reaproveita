@@ -2,6 +2,7 @@
 
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { serializeSession, SESSION_MAX_AGE } from '@/lib/admin-session';
 import { DuplicateEmailError } from '@/repositories/user.repository';
 import {
   registerUser,
@@ -70,12 +71,12 @@ export async function loginUserAction(payload: unknown): Promise<RegisterApiResp
 
     // Criação da sessão segura (Cookie HttpOnly, Secure, SameSite)
     const cookieStore = await cookies();
-    cookieStore.set('reaproveita_session', JSON.stringify(user), {
+    cookieStore.set('reaproveita_session', serializeSession(user), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 60 * 60 * 24 * 7, // 7 dias de validade
+      maxAge: SESSION_MAX_AGE,
     });
 
     return {

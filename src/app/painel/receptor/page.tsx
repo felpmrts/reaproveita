@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { HeartHandshake, ArrowLeft, ShieldCheck, ArrowRight } from 'lucide-react';
 import { FoodBatchCatalog } from '@/components/food-batches/FoodBatchCatalog';
-import { ReceiverReservationsList } from '@/components/reservations/ReceiverReservationsList';
+import { ReservationsTabs } from '@/components/reservations/ReservationsTabs';
 import { ForbiddenError, UnauthorizedError, requireRole } from '@/lib/rbac';
 
 import { listReceiverReservations } from '@/services/reservation.service';
@@ -24,6 +24,8 @@ export default async function PainelReceptorPage() {
     listReceiverReservations(user),
     listActiveFoodBatchCatalog(),
   ]);
+
+  const activeReservations = reservations.filter((res) => res.status === 'ACTIVE');
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-10 sm:px-6">
@@ -72,8 +74,10 @@ export default async function PainelReceptorPage() {
               embedded
             />
           </section>
+          <div className="mt-8">
+            <ReservationsTabs initialReservations={activeReservations} />
+          </div>
 
-          <ReceiverReservationsList initialReservations={reservations} />
         </div>
       </div>
     </main>

@@ -18,6 +18,8 @@ export interface EstablishmentEntity {
   latitude?: number | null;
   longitude?: number | null;
   status: EstablishmentStatus;
+  reviewNotes?: string | null;
+  reviewedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

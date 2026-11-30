@@ -4,8 +4,24 @@ import { Store, ArrowLeft, ShieldCheck, Plus, ClipboardList, ArrowRight } from '
 import { ForbiddenError, UnauthorizedError, requireRole } from '@/lib/rbac';
 import { getEstablishmentRepository } from '@/repositories/establishment.repository';
 import { listDonorReceivedReservations } from '@/services/reservation.service';
+import { DonorDashboard } from '@/components/donor/DonorDashboard';
+import type { EstablishmentStatus } from '@/types/establishment';
 
 export const dynamic = 'force-dynamic';
+
+const establishmentStatusLabels: Record<EstablishmentStatus, string> = {
+  PENDING: 'Em análise',
+  APPROVED: 'Aprovado',
+  REJECTED: 'Rejeitado',
+  SUSPENDED: 'Suspenso',
+};
+
+const establishmentStatusClasses: Record<EstablishmentStatus, string> = {
+  PENDING: 'bg-amber-100 text-amber-900',
+  APPROVED: 'bg-emerald-100 text-emerald-900',
+  REJECTED: 'bg-red-100 text-red-900',
+  SUSPENDED: 'bg-slate-200 text-slate-800',
+};
 
 export default async function PainelDoadorPage() {
   let user;
@@ -65,6 +81,10 @@ export default async function PainelDoadorPage() {
             </Link>
           </div>
 
+          <div className="mt-8">
+            <DonorDashboard />
+          </div>
+
           <section className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -76,7 +96,15 @@ export default async function PainelDoadorPage() {
                   {reservationsData.summary.active === 1 ? 'reserva ativa' : 'reservas ativas'}{' '}
                   ({reservationsData.summary.activeUnits}{' '}
                   {reservationsData.summary.activeUnits === 1 ? 'unidade' : 'unidades'} para
-                  separar) · {reservationsData.summary.total} no total.
+                  separar) · <strong>{reservationsData.summary.rescuedUnits}</strong>{' '}
+                  {reservationsData.summary.rescuedUnits === 1
+                    ? 'alimento resgatado'
+                    : 'alimentos resgatados'}{' '}
+                  ({reservationsData.summary.completed}{' '}
+                  {reservationsData.summary.completed === 1
+                    ? 'retirada concluída'
+                    : 'retiradas concluídas'}
+                  ).
                 </p>
               </div>
               <Link
@@ -107,15 +135,37 @@ export default async function PainelDoadorPage() {
                 {establishments.map((est) => (
                   <li
                     key={est.id}
-                    className="flex items-center justify-between rounded-lg bg-white px-3 py-2 text-sm shadow-sm"
+                    className="rounded-lg bg-white px-3 py-3 text-sm shadow-sm"
                   >
-                    <span className="text-slate-900">
-                      {est.name} ·{' '}
-                      <Link href={`/painel/doador/estabelecimentos/${est.id}`} className="font-medium text-emerald-700 hover:underline">
-                        Gerenciar
-                      </Link>
-                    </span>
-                    <span className="text-xs text-slate-500">{est.city} - {est.state} · {est.status}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-slate-900">
+                        <strong>{est.name}</strong> ·{' '}
+                        <Link href={`/painel/doador/estabelecimentos/${est.id}`} className="font-medium text-emerald-700 hover:underline">
+                          {est.status === 'REJECTED' ? 'Corrigir e reenviar' : 'Gerenciar'}
+                        </Link>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-500">{est.city} - {est.state}</span>
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${establishmentStatusClasses[est.status]}`}>
+                          {establishmentStatusLabels[est.status]}
+                        </span>
+                      </div>
+                    </div>
+                    {est.status === 'PENDING' && (
+                      <p className="mt-1.5 text-xs text-amber-800">
+                        Cadastro aguardando validação de um administrador para liberar a publicação de lotes.
+                      </p>
+                    )}
+                    {est.status === 'REJECTED' && (
+                      <p className="mt-1.5 text-xs text-red-700">
+                        Cadastro rejeitado{est.reviewNotes ? `: ${est.reviewNotes}` : '.'} Atualize os dados para reenviar à análise.
+                      </p>
+                    )}
+                    {est.status === 'SUSPENDED' && (
+                      <p className="mt-1.5 text-xs text-slate-700">
+                        Estabelecimento suspenso{est.reviewNotes ? `: ${est.reviewNotes}` : '.'}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>

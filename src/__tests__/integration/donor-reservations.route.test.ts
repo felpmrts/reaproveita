@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { serializeSession } from '@/lib/admin-session';
 import { GET as getDonorReservations } from '@/app/api/donor/reservations/route';
 import { GET as getDonorReservationById } from '@/app/api/donor/reservations/[id]/route';
 import { POST as postReceiverReservation } from '@/app/api/receiver/reservations/route';
@@ -41,7 +42,7 @@ function authenticate(user?: UserEntity) {
   vi.mocked(cookies).mockReturnValue({
     get: () =>
       user
-        ? { value: JSON.stringify({ id: user.id, email: user.email, role: user.role }) }
+        ? { value: serializeSession(user) }
         : undefined,
   } as ReturnType<typeof cookies>);
 }
@@ -269,6 +270,7 @@ describe('ST18 (SCRUM-94) — Gerenciamento das reservas recebidas pelo Doador (
       completed: 0,
       cancelled: 0,
       activeUnits: 7,
+      rescuedUnits: 0,
     });
   });
 
@@ -304,6 +306,7 @@ describe('ST18 (SCRUM-94) — Gerenciamento das reservas recebidas pelo Doador (
       completed: 0,
       cancelled: 1,
       activeUnits: 3,
+      rescuedUnits: 0,
     });
 
     // Filtro por estabelecimento vinculado

@@ -72,7 +72,7 @@ export const ROLE_MENU_ITEMS: readonly RoleMenuItem[] = [
     id: 'admin-panel',
     label: 'Console de Governança (Painel Administrativo)',
     description:
-      'Acesse operações administrativas autorizadas, audite estabelecimentos e monitore a plataforma.',
+      'Aprove ou rejeite cadastros de estabelecimentos, gerencie administradores e audite a plataforma.',
     href: '/painel/admin',
     icon: ShieldCheck,
     allowedRoles: ['ADMIN'],

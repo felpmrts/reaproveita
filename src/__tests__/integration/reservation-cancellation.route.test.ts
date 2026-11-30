@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
+import { serializeSession } from '@/lib/admin-session';
 import { POST as postReservation } from '@/app/api/receiver/reservations/route';
 import {
   GET as getReservationById,
@@ -36,7 +37,7 @@ function authenticate(user?: UserEntity) {
   vi.mocked(cookies).mockReturnValue({
     get: () =>
       user
-        ? { value: JSON.stringify({ id: user.id, email: user.email, role: user.role }) }
+        ? { value: serializeSession(user) }
         : undefined,
   } as ReturnType<typeof cookies>);
 }
